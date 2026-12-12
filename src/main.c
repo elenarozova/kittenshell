@@ -6,7 +6,7 @@
 #include "shell.h"
 
 int main(int argc, char **argv){
-    shell_t sh = {};
+    shell_t sh = {0};
     sh.interactive = isatty(STDIN_FILENO);
     if (argc == 3 && strcmp(argv[1], "-c") == 0){
         printf("Мурлычу %s\n", argv[2]);
@@ -14,7 +14,7 @@ int main(int argc, char **argv){
     }
     while (!sh.should_exit){
         if (sh.interactive){
-            printf("kitten$");
+            printf("kittenshell$ ");
             fflush(stdout);
         }
         char *line = NULL;
