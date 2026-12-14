@@ -1,0 +1,5 @@
+build/
+kittenshell
+*.o
+*.d
+core*
