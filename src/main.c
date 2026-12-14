@@ -3,6 +3,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "expand.h"
 #include "lexer.h"
 #include "parser.h"
 #include "shell.h"
@@ -49,12 +50,17 @@ int main(int argc, char **argv) {
                 perr.message);
         sh.last_status = 2;
       } else {
-        pipeline_dump(tree);
+        for (pipeline_t *p = tree; p; p = p->next) {
+          exec_plan_t plan;
+          expand_pipeline(&sh, p, &plan);
+          exec_plan_dump(&plan);
+          exec_plan_free(&plan);
+        }
         pipeline_free(tree);
       }
       tokens_free(toks, ntoks);
     }
-    free(line); // Не забыли)))
+    free(line);
   }
   return sh.exit_status;
 }
