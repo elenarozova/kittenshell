@@ -155,8 +155,6 @@ static int bi_cd(shell_t *sh, char **argv) {
   return rc;
 }
 
-
-
 static int name_cmp(const char *x, const char *y) {
   for (;;) {
     char cx = (*x == '=') ? '\0' : *x;
@@ -238,10 +236,39 @@ static int bi_unset(shell_t *sh, char **argv) {
   return rc;
 }
 
+static int bi_exit(shell_t *sh, char **argv) {
+  if (!argv[1]) {
+    sh->should_exit = 1;
+    sh->exit_status = sh->last_status;
+    return sh->last_status;
+  }
+  char *end;
+  errno = 0;
+  long n = strtol(argv[1], &end, 10);
+  int bad_number = (*end != '\0') || (errno == ERANGE);
+
+  if (bad_number) {
+    fprintf(stderr, "kittenshell: exit: %s: коте нужен числовой аргумент :(\n",
+            argv[1]);
+    sh->should_exit = 1;
+    sh->exit_status = 2;
+    return 2;
+  }
+  if (argv[2]) {
+    fprintf(stderr, "kittenshell: exit: коте не нужно столько аргументов\n");
+    return 1;
+  }
+
+  int code = (int)(unsigned char)n;
+  sh->should_exit = 1;
+  sh->exit_status = code;
+  return code;
+}
+
 static const builtin_t g_builtins[] = {
-    {"cd", bi_cd},   {"export", bi_export}, {"unset", bi_unset},
-    {"pwd", bi_pwd}, {"echo", bi_echo},     {"env", bi_env},
-    {NULL, NULL}};
+    {"cd", bi_cd},     {"export", bi_export}, {"unset", bi_unset},
+    {"pwd", bi_pwd},   {"echo", bi_echo},     {"env", bi_env},
+    {"exit", bi_exit}, {NULL, NULL}};
 
 int is_builtin(const char *name) {
   if (!name) {

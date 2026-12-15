@@ -32,6 +32,7 @@ static void run_line(shell_t *sh, const char *line) {
     expand_pipeline(sh, p, &plan);
     sh->last_status = exec_pipeline(sh, &plan);
     exec_plan_free(&plan);
+    if (sh->should_exit){break;}
   }
 
   pipeline_free(tree);
