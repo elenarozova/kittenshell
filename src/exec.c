@@ -1,6 +1,7 @@
 #include "exec.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,8 +10,9 @@
 #include <unistd.h>
 
 #include "builtins.h"
+#include "jobs.h"
 #include "redirect.h"
-#include "utils.h" 
+#include "utils.h"
 
 static int status_to_code(int st) {
   if (WIFEXITED(st))
@@ -20,7 +22,61 @@ static int status_to_code(int st) {
   return 1;
 }
 
+static void background_child_setup(shell_t *sh, const exec_plan_t *plan,
+                                   size_t idx, const plan_command_t *pc) {
+  if (!plan->background || sh->interactive)
+    return;
+  signal(SIGINT, SIG_IGN);
+  signal(SIGQUIT, SIG_IGN);
+  if (idx == 0) {
+    int has_in = 0;
+    for (size_t j = 0; j < pc->n_redirs; j++)
+      if (pc->redirs[j].type == R_IN)
+        has_in = 1;
+    if (!has_in) {
+      int fd = open("/dev/null", O_RDONLY);
+      if (fd >= 0) {
+        dup2(fd, 0);
+        if (fd != 0)
+          close(fd);
+      }
+    }
+  }
+}
+
 static int exec_error_code(int e) { return (e == ENOENT) ? 127 : 126; }
+
+static char *plan_to_string(const exec_plan_t *plan) {
+  size_t cap = 64, len = 0;
+  char *s = xmalloc(cap);
+  s[0] = '\0';
+  for (size_t i = 0; i < plan->n_cmds; i++) {
+    if (i) {
+      const char *sep = " | ";
+      while (len + 4 >= cap) {
+        cap *= 2;
+        s = xrealloc(s, cap);
+      }
+      strcat(s + len, sep);
+      len += 3;
+    }
+    for (size_t k = 0; plan->cmds[i].argv[k]; k++) {
+      const char *w = plan->cmds[i].argv[k];
+      size_t wl = strlen(w);
+      while (len + wl + 2 >= cap) {
+        cap *= 2;
+        s = xrealloc(s, cap);
+      }
+      if (k) {
+        s[len++] = ' ';
+      }
+      memcpy(s + len, w, wl);
+      len += wl;
+      s[len] = '\0';
+    }
+  }
+  return s;
+}
 
 static void run_child(shell_t *sh, const plan_command_t *pc) {
   if (apply_plan_redirs(pc->redirs, pc->n_redirs) < 0) {
@@ -106,6 +162,7 @@ static int exec_multi(shell_t *sh, const exec_plan_t *plan) {
       break;
     }
     if (pid == 0) {
+      background_child_setup(sh, plan, i, pc); 
       if (prev_read != -1) {
         dup2(prev_read, 0);
         close(prev_read);
@@ -133,6 +190,13 @@ static int exec_multi(shell_t *sh, const exec_plan_t *plan) {
     abort_pipeline(pids, count);
     free(pids);
     return 1;
+  }
+  if (plan->background) {
+    char *cmd = plan_to_string(plan);
+    jobs_add(sh, pids, count, cmd);
+    free(cmd);
+    free(pids);
+    return 0;
   }
   int status = wait_pipeline(pids, count);
   free(pids);
@@ -177,7 +241,14 @@ int exec_pipeline(shell_t *sh, const exec_plan_t *plan) {
     return 1;
   }
   if (pid == 0) {
+    background_child_setup(sh, plan, 0, pc); 
     run_child(sh, pc);
+  }
+  if (plan->background) {
+    char *cmd = plan_to_string(plan);
+    jobs_add(sh, &pid, 1, cmd);
+    free(cmd);
+    return 0;
   }
   int st;
   pid_t r;

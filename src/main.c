@@ -5,6 +5,7 @@
 
 #include "exec.h"
 #include "expand.h"
+#include "jobs.h"
 #include "lexer.h"
 #include "parser.h"
 #include "shell.h"
@@ -32,7 +33,9 @@ static void run_line(shell_t *sh, const char *line) {
     expand_pipeline(sh, p, &plan);
     sh->last_status = exec_pipeline(sh, &plan);
     exec_plan_free(&plan);
-    if (sh->should_exit){break;}
+    if (sh->should_exit) {
+      break;
+    }
   }
 
   pipeline_free(tree);
@@ -41,12 +44,17 @@ static void run_line(shell_t *sh, const char *line) {
 
 int main(int argc, char **argv) {
   shell_t sh = {0};
+  sh.next_job_id = 1;
   sh.interactive = isatty(STDIN_FILENO);
   if (argc == 3 && strcmp(argv[1], "-c") == 0) {
-    run_line(&sh, argv[2]);
-    return sh.last_status;
+      sh.interactive = 0;
+      run_line(&sh, argv[2]);
+      jobs_reap(&sh);
+      jobs_free(&sh);
+      return sh.last_status;
   }
   while (!sh.should_exit) {
+    jobs_reap(&sh);
     if (sh.interactive) {
       printf("kittenshell$ ");
       fflush(stdout);
@@ -54,16 +62,17 @@ int main(int argc, char **argv) {
     char *line = NULL;
     size_t cap = 0;
     ssize_t len = getline(&line, &cap, stdin);
-    if (len < 0) { // Ctrl+D или конец файла
+    if (len < 0) {
       free(line);
       sh.exit_status = sh.last_status;
       break;
     }
-    if (len > 0 && line[len - 1] == '\n') { // Убираем \n
+    if (len > 0 && line[len - 1] == '\n')
       line[len - 1] = '\0';
-      run_line(&sh, line);
-      free(line);
-    }
-    return sh.exit_status;
+    run_line(&sh, line);
+    free(line);
   }
+  jobs_reap(&sh);
+  jobs_free(&sh);
+  return sh.exit_status;
 }
