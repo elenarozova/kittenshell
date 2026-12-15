@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "builtins.h"
+#include "redirect.h"
 
 static int status_to_code(int st) {
   if (WIFEXITED(st))
@@ -20,6 +21,9 @@ static int status_to_code(int st) {
 static int exec_error_code(int e) { return (e == ENOENT) ? 127 : 126; }
 
 static void run_child(const plan_command_t *pc) {
+  if (apply_plan_redirs(pc->redirs, pc->n_redirs) < 0) {
+    _exit(1);
+  }
   execvp(pc->argv[0], pc->argv);
   int code = exec_error_code(errno);
   fprintf(stderr, "kittenshell: %s: %s\n", pc->argv[0],
@@ -33,15 +37,28 @@ int exec_pipeline(shell_t *sh, const exec_plan_t *plan) {
     return 1;
   }
   const plan_command_t *pc = &plan->cmds[0];
-  for (size_t j = 0; j < pc->n_redirs; j++) {
-    if (!pc->redirs[j].target) {
-      fprintf(stderr, "kittenshell:котик не понимает куда перенаправлять\n");
+  if (!plan->background && (is_builtin(pc->argv[0]) || !pc->argv[0])) {
+    if (!pc->argv[0] && pc->n_redirs == 0){return 0;}
+    if (pc->n_redirs == 0){return run_builtin(sh, pc->argv);}
+    int saved_in = save_fd(STDIN_FILENO);
+    int saved_out = save_fd(STDOUT_FILENO);
+    if (saved_in < 0 || saved_out < 0) {
+      close(saved_in);
+      close(saved_out);
       return 1;
     }
+    int rc;
+    if (apply_plan_redirs(pc->redirs, pc->n_redirs) < 0)
+      rc = 1;
+    else if (pc->argv[0])
+      rc = run_builtin(sh, pc->argv);
+    else
+      rc = 0;
+    fflush(stdout);
+    restore_fd(saved_out, STDOUT_FILENO);
+    restore_fd(saved_in, STDIN_FILENO);
+    return rc;
   }
-  if (!pc->argv[0]){return 0;}
-  if (!plan->background && is_builtin(pc->argv[0]))
-  return run_builtin(sh, pc->argv);
   fflush(NULL);
   pid_t pid = fork();
   if (pid < 0) {
