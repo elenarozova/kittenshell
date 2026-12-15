@@ -27,11 +27,6 @@ static void sb_addn(sb_t *b, const char *s, size_t n) {
 static void sb_add(sb_t *b, const char *s) { sb_addn(b, s, strlen(s)); }
 static void sb_addc(sb_t *b, char c) { sb_addn(b, &c, 1); }
 
-static int name_start(char c) {
-  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
-}
-
-static int name_char(char c) { return name_start(c) || (c >= '0' && c <= '9'); }
 
 static void expand_dollar(sb_t *b, const char *t, shell_t *sh) {
   for (size_t i = 0; t[i];) {
@@ -46,9 +41,9 @@ static void expand_dollar(sb_t *b, const char *t, shell_t *sh) {
       snprintf(num, sizeof num, "%d", sh->last_status);
       sb_add(b, num);
       i += 2;
-    } else if (name_start(nx)) {
+    } else if (is_name_start(nx)) {
       size_t j = i + 1;
-      while (name_char(t[j])) {
+      while (is_name_char(t[j])) {
         j++;
       }
       size_t nlen = j - (i + 1);

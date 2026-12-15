@@ -3,17 +3,47 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "exec.h"
 #include "expand.h"
 #include "lexer.h"
 #include "parser.h"
 #include "shell.h"
 
+static void run_line(shell_t *sh, const char *line) {
+  parse_error_t err;
+  token_t *toks;
+  size_t ntoks;
+  if (lex_line(line, &toks, &ntoks, &err) < 0) {
+    fprintf(stderr, "kittenshell: %s (position %zu)\n", err.message,
+            err.position);
+    sh->last_status = 2;
+    return;
+  }
+  pipeline_t *tree;
+  if (parse_line(toks, &tree, &err) < 0) {
+    fprintf(stderr, "kittenshell: syntax error at %zu: %s\n", err.position,
+            err.message);
+    sh->last_status = 2;
+    tokens_free(toks, ntoks);
+    return;
+  }
+  for (pipeline_t *p = tree; p; p = p->next) {
+    exec_plan_t plan;
+    expand_pipeline(sh, p, &plan);
+    sh->last_status = exec_pipeline(sh, &plan);
+    exec_plan_free(&plan);
+  }
+
+  pipeline_free(tree);
+  tokens_free(toks, ntoks);
+}
+
 int main(int argc, char **argv) {
   shell_t sh = {0};
   sh.interactive = isatty(STDIN_FILENO);
   if (argc == 3 && strcmp(argv[1], "-c") == 0) {
-    printf("Мурлычу %s\n", argv[2]);
-    return 0;
+    run_line(&sh, argv[2]);
+    return sh.last_status;
   }
   while (!sh.should_exit) {
     if (sh.interactive) {
@@ -23,44 +53,16 @@ int main(int argc, char **argv) {
     char *line = NULL;
     size_t cap = 0;
     ssize_t len = getline(&line, &cap, stdin);
-    if (len == -1) { // Ctrl+D или конец файла
+    if (len < 0) { // Ctrl+D или конец файла
       free(line);
+      sh.exit_status = sh.last_status;
       break;
     }
     if (len > 0 && line[len - 1] == '\n') { // Убираем \n
       line[len - 1] = '\0';
-      len--;
-    }
-    if (len == 0) {
+      run_line(&sh, line);
       free(line);
-      continue;
     }
-    parse_error_t perr;
-    token_t *toks;
-    size_t ntoks;
-
-    if (lex_line(line, &toks, &ntoks, &perr) < 0) {
-      fprintf(stderr, "kittenshell: %s (position %zu)\n", perr.message,
-              perr.position);
-      sh.last_status = 2; /* FR-3: ошибка разбора = 2 */
-    } else {
-      pipeline_t *tree;
-      if (parse_line(toks, &tree, &perr) < 0) {
-        fprintf(stderr, "kittenshell: syntax error at %zu: %s\n", perr.position,
-                perr.message);
-        sh.last_status = 2;
-      } else {
-        for (pipeline_t *p = tree; p; p = p->next) {
-          exec_plan_t plan;
-          expand_pipeline(&sh, p, &plan);
-          exec_plan_dump(&plan);
-          exec_plan_free(&plan);
-        }
-        pipeline_free(tree);
-      }
-      tokens_free(toks, ntoks);
-    }
-    free(line);
+    return sh.exit_status;
   }
-  return sh.exit_status;
 }

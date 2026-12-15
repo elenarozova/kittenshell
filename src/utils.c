@@ -28,3 +28,18 @@ char *xstrdup(const char *s) {
     oom();
   return p;
 }
+
+int is_name_start(char c) {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+}
+
+int is_name_char(char c) { return is_name_start(c) || (c >= '0' && c <= '9'); }
+
+int valid_var_name(const char *s) {
+  if (!s || !is_name_start(s[0]))
+    return 0;
+  for (size_t i = 1; s[i]; i++)
+    if (!is_name_char(s[i]))
+      return 0;
+  return 1;
+}
