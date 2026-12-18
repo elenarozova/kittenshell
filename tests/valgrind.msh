@@ -1,0 +1,26 @@
+echo 'x'"y"z
+echo $UNSET_1
+echo "$UNSET_1"
+; ls
+ls |
+ls >
+& ls
+echo hi > /dev/null
+echo a > f1; echo b >> f1
+cat < f1
+cat < missing_file_123
+echo x > f2 > f3
+nosuchcmd_123
+/bin/echo external
+export A=hello; echo "$A"
+unset A
+pwd
+cd /tmp
+cd -
+echo one | cat
+echo two | cat | cat
+false | true
+true | false
+sleep 0.05 &
+echo first; echo second; echo third
+true

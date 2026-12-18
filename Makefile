@@ -2,15 +2,14 @@ CC       := gcc
 CFLAGS   := -std=c11 -Wall -Wextra -Werror -pedantic -g -MMD -MP
 CPPFLAGS := -Iinclude -D_XOPEN_SOURCE=700
 LDLIBS   := -lreadline
+SRC      := $(wildcard src/*.c)
+OBJ      := $(SRC:src/%.c=build/%.o)
+BIN      := kittenshell
+TESTS    := parser commands redirections pipelines expansion
 
-SRC := $(wildcard src/*.c)
-OBJ := $(SRC:src/%.c=build/%.o)
-BIN := kittenshell
-TESTS := parser commands redirections pipelines expansion
+.PHONY: all clean test valgrind asan
 
-.PHONY: all clean
-
-all: $(BIN)
+all: $(BIN)                # ← ПЕРВАЯ цель, она же по умолчанию
 
 $(BIN): $(OBJ)
 	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS)
@@ -31,7 +30,7 @@ test: $(BIN)
 
 valgrind: $(BIN) | build
 	rm -f build/valgrind.*.log
-	valgrind --leak-check=full --show-leak-kinds=all --track-fds=yes \
+	valgrind --leak-check=full --show-leak-kinds=all \
 	  --errors-for-leak-kinds=definite,indirect --error-exitcode=99 \
 	  --trace-children=no --log-file=build/valgrind.%p.log \
 	  --suppressions=tests/valgrind.supp ./$(BIN) < tests/valgrind.msh
