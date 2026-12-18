@@ -6,6 +6,7 @@
 
 struct job;
 
+
 typedef struct {
   int last_status;
   int interactive;
@@ -13,6 +14,9 @@ typedef struct {
   int exit_status;
   struct job *jobs;
   int next_job_id;
+  pid_t shell_pgid;
+  int terminal_fd;
+  char *history_path;
 } shell_t;
 
 #endif

@@ -6,25 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <readline/history.h> 
 
 extern char **environ;
-
-static char *xgetcwd(void) {
-  size_t cap = 256;
-  for (;;) {
-    char *buf = xmalloc(cap);
-    if (getcwd(buf, cap)) {
-      return buf;
-    }
-    int e = errno;
-    free(buf);
-    if (e != ERANGE) {
-      errno = e;
-      return NULL;
-    }
-    cap *= 2;
-  }
-}
 
 static int flush_out(const char *cmd) {
   int bad = (fflush(stdout) == EOF) || ferror(stdout);
@@ -34,6 +18,21 @@ static int flush_out(const char *cmd) {
     return 1;
   }
   return 0;
+}
+
+static int bi_history(shell_t *sh, char **argv) {
+  (void)sh;
+  if (argv[1]) {
+    fprintf(stderr,
+            "kittenshell: history: котику столько аргументов не нужно\n");
+    return 1;
+  }
+  HIST_ENTRY **list = history_list();
+  if (!list)
+    return flush_out("history");
+  for (int i = 0; list[i]; i++)
+    printf("%5d  %s\n", history_base + i, list[i]->line);
+  return flush_out("history");
 }
 
 static int bi_pwd(shell_t *sh, char **argv) {
@@ -266,9 +265,9 @@ static int bi_exit(shell_t *sh, char **argv) {
 }
 
 static const builtin_t g_builtins[] = {
-    {"cd", bi_cd},     {"export", bi_export}, {"unset", bi_unset},
-    {"pwd", bi_pwd},   {"echo", bi_echo},     {"env", bi_env},
-    {"exit", bi_exit}, {NULL, NULL}};
+    {"cd", bi_cd},   {"export", bi_export}, {"unset", bi_unset},
+    {"pwd", bi_pwd}, {"echo", bi_echo},     {"history", bi_history},
+    {"env", bi_env}, {"exit", bi_exit},     {NULL, NULL}};
 
 int is_builtin(const char *name) {
   if (!name) {

@@ -12,6 +12,7 @@
 #include "builtins.h"
 #include "jobs.h"
 #include "redirect.h"
+#include "signals.h"
 #include "utils.h"
 
 static int status_to_code(int st) {
@@ -22,27 +23,6 @@ static int status_to_code(int st) {
   return 1;
 }
 
-static void background_child_setup(shell_t *sh, const exec_plan_t *plan,
-                                   size_t idx, const plan_command_t *pc) {
-  if (!plan->background || sh->interactive)
-    return;
-  signal(SIGINT, SIG_IGN);
-  signal(SIGQUIT, SIG_IGN);
-  if (idx == 0) {
-    int has_in = 0;
-    for (size_t j = 0; j < pc->n_redirs; j++)
-      if (pc->redirs[j].type == R_IN)
-        has_in = 1;
-    if (!has_in) {
-      int fd = open("/dev/null", O_RDONLY);
-      if (fd >= 0) {
-        dup2(fd, 0);
-        if (fd != 0)
-          close(fd);
-      }
-    }
-  }
-}
 
 static int exec_error_code(int e) { return (e == ENOENT) ? 127 : 126; }
 
@@ -135,12 +115,62 @@ static int wait_pipeline(const pid_t *pids, size_t n) {
   return result;
 }
 
+static void child_setup(shell_t *sh, const exec_plan_t *plan, size_t idx,
+                        pid_t leader, const plan_command_t *pc) {
+  if (sh->interactive) {
+    pid_t pgid = (idx == 0) ? getpid() : leader;
+    if (setpgid(0, pgid) < 0)
+      fprintf(stderr, "kittenshell: setpgid: %s\n", strerror(errno));
+    if (!plan->background && tcsetpgrp(sh->terminal_fd, pgid) < 0)
+      fprintf(stderr, "kittenshell: tcsetpgrp: %s\n", strerror(errno));
+    child_signals_foreground();
+    return;
+  }
+  if (plan->background) {
+    child_signals_background();
+    if (idx == 0) {
+      int has_in = 0;
+      for (size_t j = 0; j < pc->n_redirs; j++)
+        if (pc->redirs[j].type == R_IN)
+          has_in = 1;
+      if (!has_in) {
+        int fd = open("/dev/null", O_RDONLY);
+        if (fd >= 0) {
+          dup2(fd, STDIN_FILENO);
+          if (fd != STDIN_FILENO)
+            close(fd);
+        }
+      }
+    }
+  }
+}
+
+static void parent_group(shell_t *sh, pid_t pid, pid_t leader) {
+  if (!sh->interactive)
+    return;
+  if (setpgid(pid, leader) < 0 && errno != EACCES && errno != ESRCH)
+    fprintf(stderr, "kittenshell: setpgid: %s\n", strerror(errno));
+}
+
+static void give_terminal(shell_t *sh, const exec_plan_t *plan, pid_t pgid) {
+  if (sh->interactive && !plan->background &&
+      tcsetpgrp(sh->terminal_fd, pgid) < 0)
+    fprintf(stderr, "kittenshell: tcsetpgrp: %s\n", strerror(errno));
+}
+
+static void take_terminal(shell_t *sh, const exec_plan_t *plan) {
+  if (sh->interactive && !plan->background &&
+      tcsetpgrp(sh->terminal_fd, sh->shell_pgid) < 0)
+    fprintf(stderr, "kittenshell: tcsetpgrp: %s\n", strerror(errno));
+}
+
 static int exec_multi(shell_t *sh, const exec_plan_t *plan) {
   size_t n = plan->n_cmds;
   pid_t *pids = xmalloc(n * sizeof *pids);
   size_t count = 0;
   int prev_read = -1;
   int failed = 0;
+  pid_t leader = 0;
   fflush(NULL);
   for (size_t i = 0; i < n; i++) {
     const plan_command_t *pc = &plan->cmds[i];
@@ -162,7 +192,7 @@ static int exec_multi(shell_t *sh, const exec_plan_t *plan) {
       break;
     }
     if (pid == 0) {
-      background_child_setup(sh, plan, i, pc); 
+      child_setup(sh, plan, i, leader, pc);
       if (prev_read != -1) {
         dup2(prev_read, 0);
         close(prev_read);
@@ -175,6 +205,10 @@ static int exec_multi(shell_t *sh, const exec_plan_t *plan) {
       run_child(sh, pc);
     }
     pids[count++] = pid;
+    if (i == 0) {
+      leader = pid;
+    }
+    parent_group(sh, pid, leader);
     if (prev_read != -1) {
       close(prev_read);
     }
@@ -188,6 +222,7 @@ static int exec_multi(shell_t *sh, const exec_plan_t *plan) {
   }
   if (failed) {
     abort_pipeline(pids, count);
+    take_terminal(sh, plan);
     free(pids);
     return 1;
   }
@@ -198,7 +233,9 @@ static int exec_multi(shell_t *sh, const exec_plan_t *plan) {
     free(pids);
     return 0;
   }
+  give_terminal(sh, plan, leader);
   int status = wait_pipeline(pids, count);
+  take_terminal(sh, plan);
   free(pids);
   return status;
 }
@@ -241,15 +278,17 @@ int exec_pipeline(shell_t *sh, const exec_plan_t *plan) {
     return 1;
   }
   if (pid == 0) {
-    background_child_setup(sh, plan, 0, pc); 
+    child_setup(sh, plan, 0, 0, pc);
     run_child(sh, pc);
   }
+  parent_group(sh, pid, pid);
   if (plan->background) {
     char *cmd = plan_to_string(plan);
     jobs_add(sh, &pid, 1, cmd);
     free(cmd);
     return 0;
   }
+  give_terminal(sh, plan, pid);
   int st;
   pid_t r;
   for (;;) {
@@ -260,7 +299,9 @@ int exec_pipeline(shell_t *sh, const exec_plan_t *plan) {
   }
   if (r < 0) {
     fprintf(stderr, "kittenshell: waitpid: %s\n", strerror(errno));
+    take_terminal(sh, plan); 
     return 1;
   }
+  take_terminal(sh, plan);
   return status_to_code(st);
 }

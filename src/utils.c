@@ -1,7 +1,9 @@
 #include "utils.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static void oom(void) {
   fprintf(stderr, "kittenshell: кот не хватает памяти\n");
@@ -27,6 +29,23 @@ char *xstrdup(const char *s) {
   if (!p)
     oom();
   return p;
+}
+
+char *xgetcwd(void) {
+  size_t cap = 256;
+  for (;;) {
+    char *buf = xmalloc(cap);
+    if (getcwd(buf, cap)) {
+      return buf;
+    }
+    int e = errno;
+    free(buf);
+    if (e != ERANGE) {
+      errno = e;
+      return NULL;
+    }
+    cap *= 2;
+  }
 }
 
 int is_name_start(char c) {
