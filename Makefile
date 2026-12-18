@@ -6,6 +6,7 @@ LDLIBS   := -lreadline
 SRC := $(wildcard src/*.c)
 OBJ := $(SRC:src/%.c=build/%.o)
 BIN := kittenshell
+TESTS := parser commands redirections pipelines expansion
 
 .PHONY: all clean
 
@@ -22,5 +23,17 @@ build:
 
 clean:
 	rm -rf build $(BIN)
+
+test: $(BIN)
+	for t in $(TESTS); do \
+	  timeout 60s sh tests/$$t.sh ./$(BIN) || exit 1; \
+	done
+
+valgrind: $(BIN) | build
+	rm -f build/valgrind.*.log
+	valgrind --leak-check=full --show-leak-kinds=all --track-fds=yes \
+	  --errors-for-leak-kinds=definite,indirect --error-exitcode=99 \
+	  --trace-children=no --log-file=build/valgrind.%p.log \
+	  --suppressions=tests/valgrind.supp ./$(BIN) < tests/valgrind.msh
 
 -include $(OBJ:.o=.d)
