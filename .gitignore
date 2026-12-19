@@ -3,3 +3,5 @@ kittenshell
 *.o
 *.d
 core*
+*.txt
+*.swp
